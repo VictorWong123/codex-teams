@@ -60,3 +60,54 @@ test('selected goal does not hide recipients for a different message goal',async
 test('polling marks disconnection and restores independent expansion and surviving button focus',async()=>{
  const f=fixture();try{const notes=['n1','n2'].map(id=>({id,title:'Same title',goal_id:'g',body:'text'}));f.setGet(url=>url.includes('/projects')?[{id:'p',root:'/A'}]:url.includes('/read/notes')?{items:notes,nextCursor:null}:url.includes('/read/')?{items:[],nextCursor:null}:f.state);await flush();const details=f.w.document.querySelectorAll('#notes details');details[0].open=true;const button=f.w.document.querySelector('#approvals button');button.focus();f.poll();await flush();assert.equal(f.w.document.activeElement,button);assert.equal(f.w.document.querySelectorAll('#notes details')[0].open,true);assert.equal(f.w.document.querySelectorAll('#notes details')[1].open,false);f.setGet(()=>{throw new Error('offline');});f.poll();await flush();assert.match(f.w.document.getElementById('connection').textContent,/Disconnected/);}finally{f.close();}
 });
+
+test('goal tree preserves reporting order, real activity, task origin, setup and dispatch blockers',async()=>{
+ const f=fixture();
+ try{
+  const team=[{id:'a',name:'Lead'},{id:'b',name:'Manager',reportsTo:'a'},{id:'c',name:'Builder',reportsTo:'b'}];
+  const goal={id:'demo',title:'Local team',status:'dispatch_blocked',block_reason:'Unsupported Codex version',lead_agent_id:'a',config_json:JSON.stringify({agents:team})};
+  f.state.config.agents=team.map(a=>({...a,enabled:true}));
+  f.state.participants=team.map(a=>({goal_id:goal.id,agent_id:a.id,snapshot_json:JSON.stringify(a),status:'idle',turns_started:1,workspace:'/local/work'}));
+  Object.assign(f.state.participants[2],{turns_started:0,setup_error:'Thread setup failed'});
+  f.state.tasks=[{goal_id:goal.id,id:'task',title:'Build <img>',status:'pending',owner_agent_id:'c',assigned_by:'b'}];
+  f.setGet(url=>{
+   if(url.includes('/projects'))return [{id:'p',root:'/project'}];
+   if(url.includes('/read/'))return {items:url.includes('/read/goals')?[goal]:url.includes('/read/tasks')?f.state.tasks:[],nextCursor:null};
+   return structuredClone(f.state);
+  });
+  await flush();
+  const doc=f.w.document,tree=doc.querySelector('#goals .reports');
+  assert.equal(tree.querySelector(':scope > li > ul > li > ul > li > .participant > strong').textContent,'Builder');
+  assert.match(tree.textContent,/1 turn/);
+  assert.match(tree.textContent,/Build <img> · pending · assigned by Manager/);
+  assert.match(tree.textContent,/Thread setup failed/);
+  assert.match(tree.textContent,/\/local\/work/);
+  assert.equal(tree.querySelector('img'),null);
+  assert.match(doc.querySelector('#goals').textContent,/Unsupported Codex version/);
+  doc.querySelectorAll('#agents .card')[2].querySelector('button').click();
+  assert.equal(doc.getElementById('agent-manager').value,'b');
+  assert.equal(doc.querySelector('#agent-manager option[value="c"]'),null);
+ }finally{f.close();}
+});
+
+test('complete roster with truncated task history offers full assignments on selection',async()=>{
+ const f=fixture();
+ try{
+  const agent=f.state.config.agents[0];
+  const goal={id:'old',title:'Archived',status:'completed',lead_agent_id:agent.id,config_json:JSON.stringify({agents:[agent]}),task_count:2};
+  const participants=[{goal_id:goal.id,agent_id:agent.id,status:'idle',snapshot_json:JSON.stringify(agent)}];
+  const tasks=['Recent','Earlier'].map(title=>({id:title,title,goal_id:goal.id,owner_agent_id:agent.id,status:'verified'}));
+  f.setGet(url=>{
+   if(url.includes('/projects'))return [{id:'p',root:'/project'}];
+   if(url.includes('/read/'))return {items:url.includes('/read/goals')?[goal]:[],nextCursor:null};
+   if(url.includes('/summary'))return {participants,tasks,approvals:[]};
+   return {...f.state,participants,tasks:[tasks[0]]};
+  });
+  await flush();
+  const doc=f.w.document,load=[...doc.querySelectorAll('#goals button')].find(b=>b.textContent.includes('Load all assignments'));
+  assert.ok(load);load.click();await flush();
+  assert.equal(doc.getElementById('selected-goal').value,goal.id);
+  assert.match(doc.querySelector('#goals .reports').textContent,/Earlier/);
+  assert.match(doc.querySelector('#goals .reports').textContent,/Recent/);
+ }finally{f.close();}
+});

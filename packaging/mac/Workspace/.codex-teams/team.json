@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "name": "Codex Teams Workspace",
+  "defaultModel": "gpt-6.1-sol",
+  "paused": false,
+  "limits": {
+    "globalConcurrency": 2,
+    "projectConcurrency": 2,
+    "turns": 30,
+    "minutes": 30,
+    "tokens": null,
+    "stallMinutes": 5
+  },
+  "specifications": [],
+  "agents": [
+    {
+      "name": "Team Lead",
+      "purpose": "Set acceptance criteria and verify the finished work.",
+      "instructions": "Send an actionable message to Delivery Manager to plan and delegate the work. Check captured evidence and the actual workspace before verifying tasks and completing the goal.",
+      "enabled": true,
+      "permission": "read-only"
+    },
+    {
+      "reportsTo": "Team Lead",
+      "name": "Delivery Manager",
+      "purpose": "Assign work to the developer and review results.",
+      "instructions": "Create scoped, owned tasks for Developer with clear acceptance criteria and dependencies. Review results, send the lead your findings, and flag any gaps.",
+      "enabled": true,
+      "permission": "read-only"
+    },
+    {
+      "reportsTo": "Delivery Manager",
+      "name": "Developer",
+      "purpose": "Build and test requested files in this workspace.",
+      "instructions": "Work only on the assigned task. Save deliverables in this project, run relevant tests as separate commands and report exact paths and results to your manager.",
+      "enabled": true,
+      "permission": "inherit"
+    }
+  ]
+}

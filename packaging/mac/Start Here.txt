@@ -1,0 +1,30 @@
+Codex Teams for Mac • Local team edition • 0.1.5-rc.1
+
+1. Keep this folder together and choose its location before the first run.
+2. Double-click Set Up.command once. It uses npm to install the pinned files
+   in this folder. Internet is needed unless already cached.
+3. Open scripts, then double-click Team Dashboard.command. Keep Terminal open.
+4. Enter a goal and acceptance criteria. Leave all three participants selected
+   with Team Lead as lead. Starting a goal uses your Codex allowance.
+
+Team Lead sets the objective. Delivery Manager assigns tasks and reviews the
+Developer's work. Team Lead verifies captured evidence and signs off.
+Watch Goals & progress for the hierarchy, activity, task owners and local paths.
+A role marked Not started has not run a turn. Use Human approvals to review
+requests. Files from the default developer stay in Workspace.
+
+To use Codex chat, open Workspace as your project with the dashboard running.
+Ask “Use this workspace's local Codex Teams service to [goal]. Have the
+Delivery Manager delegate to Developer. Check [criteria] and report the files.”
+Check that you receive a goal ID. Native chat subagents run separately.
+
+When work finishes, press Control-C in Terminal to stop this copy. Pause active
+goals before closing. Relaunch from the same folder. Saved team data lives in
+~/Library/Application Support/codex-teams-standalone on this Mac.
+Do not move the workspace after registration.
+
+This build uses Node.js 22.22 or newer on your Mac, the pinned Apple silicon
+Codex CLI 0.163.0, and your existing Codex ChatGPT login. It uses local port
+47832. It does not replace the installed cteam commands, global MCP entry or
+LaunchAgent. The existing service keeps its own dashboard, goals and history.
+No API key is required. Do not share the private dashboard URL.

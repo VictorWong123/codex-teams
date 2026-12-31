@@ -1,5 +1,22 @@
 # Codex Teams implementation and Cloud handoff
 
+## Local delegation and visibility
+
+For an explicitly requested persistent team, let a user set a reporting
+manager on a roster member. Snapshot the selected team under the chosen
+goal lead. Preserve flat teams and existing goal history. Reject cycles and
+unknown managers. Managers must be able to assign work to their reports
+through scoped member tools. Track who assigned each task, route results
+back up the chain and retain evidence checks and lead-only final sign-off.
+
+Show each goal's reporting tree, actual participant state, owned tasks,
+and local workspace in the dashboard. Distinguish service work from native
+chat subagents. Never imply a roster entry has run before dispatch.
+Verify a lead → manager → worker run using a fake app-server, including
+assignment boundaries, review, snapshot stability and dashboard rendering.
+Package for local use. Preserve the existing service, queued work, global
+CLI and credentials. No live model turns for this change.
+
 ## Contract
 
 Build the smallest complete global Codex agent-team orchestrator: persistent,

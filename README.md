@@ -26,6 +26,59 @@ account or free model entitlement.
 
 The primary command is **`cteam`**. **`codex-teams`** remains a compatible alias. The package/repository, MCP entry/tool names, configuration and environment variables retain their existing Codex Teams names.
 
+## Delegating through a local team
+
+The local dashboard tracks goals submitted to its own service. Native chat
+subagents have separate histories. In a chat with the local integration,
+ask for **Codex Teams in persistent mode** and specify the project, lead,
+participants, work and acceptance criteria. Verify the returned goal ID in
+the dashboard. If the service is blocked, inspect the reason on the goal.
+
+In this checkout, choose **Edit → Reports to** on an agent card, then save
+before starting a goal. For example, using an initialized project with
+the starter coordinator and developer:
+
+```sh
+cteam roster add manager --json '{"purpose":"Delegate implementation and inspect the result","permission":"read-only"}'
+cteam roster edit developer --json '{"reportsTo":"manager"}'
+cteam goal 'Have the manager assign the developer a regression test for the reported issue and review the result' --lead coordinator --participants coordinator,manager,developer
+```
+
+The CLI and `team_roster` accept a manager name or ID in `reportsTo` and
+store the stable ID. Set it to `null` to report directly to the goal lead.
+Reassign reports before removing their manager. Each goal keeps its own
+reporting tree. The selected lead is the root. Omitted or disabled managers
+default to the lead. Adding a participant keeps existing assignments intact.
+
+For nested teams, the lead briefs managers through actionable messages.
+Managers assign deliverables with `create_task`. Members may assign only to
+themselves and direct reports. Human controls and flat teams keep their
+existing assignment behavior. A worker's result wakes each manager in turn.
+The lead can verify only after manager review and captured evidence.
+Review turns count against the goal budget. Each participant runs in its own
+Codex thread, with the same sandbox and approval rules as other local goals.
+
+**Goals & progress** shows each participant, started turns, task owners and
+assigners, current reviewers, and actual workspace paths. Files already live
+on the Mac in those folders. A participant without a turn may have a prepared
+thread. Historical tasks without a recorded assigner show “unknown”.
+
+### Standalone Mac package
+
+See the [packaging guide](packaging/README.md) to build the compact version.
+
+For a standalone bundle containing `Workspace` and the pinned `runtime`,
+open `scripts/Team Dashboard.command` and keep its terminal open. It runs a
+foreground service on loopback port 47832 with separate state in
+`~/Library/Application Support/codex-teams-standalone`. Run
+`"./scripts/Team Dashboard.command" status` from the bundle for this
+workspace. Press Control-C in the service terminal to stop. No LaunchAgent,
+global MCP registration or CLI replacement is performed. The ordinary
+`cteam` command and an existing chat integration still use their original
+service. Keep the extracted folder in place to retain the project identity.
+The source checkout and npm package alone do not include the standalone
+workspace or Codex runtime.
+
 ## Cloud or native chat teams (experimental, unreleased)
 
 A separate [native chat workflow](CLOUD.md) uses the active chat's own subagents
@@ -187,7 +240,10 @@ commands. Review recovery before explicitly resuming goals; restored thread IDs 
 not guarantee Codex still has those threads. Moving source roots to different
 paths is not supported by this restore command.
 
-Database schema upgrades are ordered and transactional. Archived notes remain
+Database schema upgrades are ordered and transactional. Opening a project
+upgrades its database to version 2 for task assignment and review history.
+Back up existing state before upgrading. Version 1 backups can be restored by
+this version. Older clients may refuse an upgraded database. Archived notes remain
 inspectable with revision history but are excluded from newly assembled prompts.
 Recovered command/search evidence is imported only when a durable item/task-attempt
 binding exists; legacy unmatched history stays inspection-only. Recovery never

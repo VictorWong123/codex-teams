@@ -7,6 +7,7 @@ export function ensureQueryIndexes(db){
   CREATE INDEX IF NOT EXISTS approvals_thread_turn_status ON approvals(thread_id,turn_id,status);
   CREATE INDEX IF NOT EXISTS evidence_goal ON evidence(goal_id);
   CREATE INDEX IF NOT EXISTS evidence_task_attempt ON evidence(task_id,attempt);
+  CREATE INDEX IF NOT EXISTS turns_goal_agent ON turns(goal_id,agent_id,codex_turn_id);
   CREATE INDEX IF NOT EXISTS turns_thread_remote ON turns(thread_id,codex_turn_id);
  `);
 }

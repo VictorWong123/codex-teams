@@ -1,6 +1,6 @@
 import {test,after} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,mkdirSync,readFileSync,writeFileSync,rmSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,readFileSync,realpathSync,writeFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {EventEmitter} from 'node:events';
@@ -8,7 +8,7 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js';
-const scratch=mkdtempSync(join(tmpdir(),'cteam-qa-boundaries-'));
+const scratch=realpathSync(mkdtempSync(join(tmpdir(),'cteam-qa-boundaries-')));
 process.env.CODEX_TEAMS_DATA=join(scratch,'data');
 const {initializeProject}=await import('../src/project.js');
 const {ProjectStore,Registry}=await import('../src/db.js');
@@ -46,6 +46,10 @@ test('actual MCP SDK binds caller context, task scope and UUIDs and supports par
   const partial=toolValue(await call('team_roster',{agent:{id:agent.id,purpose:'Only purpose changes'}}));
   assert.equal(partial.permission,'read-only');assert.equal(partial.enabled,false);assert.equal(partial.instructions,restricted.instructions);
   toolValue(await call('team_roster',{agent:{id:agent.id,enabled:true}}));
+  const report=toolValue(await call('team_roster',{agent:{id:agent.id,reportsTo:'researcher'}}));
+  assert.equal(report.reportsTo,a.findAgent('researcher').id);
+  assertToolError(await call('team_roster',{agent:{name:'researcher',reportsTo:agent.id}}));
+  assert.equal(loadConfig(f.a.root).agents.find(x=>x.id===agent.id).reportsTo,report.reportsTo);
   const configuration=toolValue(await call('team_config',{}));
   assert.deepEqual(toolValue(await call('team_config',{config:configuration})),configuration);
   assertToolError(await call('team_notes',{goalId:goal.id,title:'Must not become a list',body:''}));assert.equal(a.row('SELECT count(*) n FROM notes').n,0);

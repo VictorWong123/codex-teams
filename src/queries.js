@@ -8,11 +8,17 @@ export function page(s,kind,query={}) {
  if(query.status){if(!columns.includes('status'))throw new Error('Status filtering is unavailable for this collection');clauses.push('status=?');params.push(query.status);}
  if(query.search){clauses.push('('+search.map(c=>`${c} LIKE ? ESCAPE '\\'`).join(' OR ')+')');params.push(...search.map(()=>'%'+query.search.replace(/[\\%_]/g,'\\$&')+'%'));}
  if(query.cursor){let c;try{c=JSON.parse(Buffer.from(query.cursor,'base64url').toString());}catch{throw new Error('Invalid cursor');}if(c.filter!==revision(filters)||typeof c.time!=='string'||!['string','number'].includes(typeof c.id))throw new Error('Cursor does not match filters');clauses.push(`(${time}<? OR (${time}=? AND id<?))`);params.push(c.time,c.time,c.id);}
- const rows=s.rows(`SELECT * FROM ${table}${clauses.length?' WHERE '+clauses.join(' AND '):''} ORDER BY ${time} DESC,id DESC LIMIT ?`,...params,limit+1),more=rows.length>limit,items=rows.slice(0,limit),last=items.at(-1);
+ const extra=table==='tasks'?',(SELECT recipient_agent_id FROM messages WHERE id=tasks.review_message_id AND goal_id=tasks.goal_id) AS reviewer_id':
+  table==='goals'?`,(SELECT count(*) FROM tasks WHERE goal_id=goals.id) AS task_count,
+    CASE WHEN status IN ('dispatch_blocked','auth_blocked','recovery_review') THEN
+     (SELECT coalesce(json_extract(data_json,'$.message'),json_extract(data_json,'$.reason')) FROM events WHERE goal_id=goals.id
+       AND type=CASE WHEN goals.status='recovery_review' THEN 'turn.recovery_review' ELSE 'goal.blocked' END ORDER BY id DESC LIMIT 1)
+    END AS block_reason`:'';
+ const rows=s.rows(`SELECT *${extra} FROM ${table}${clauses.length?' WHERE '+clauses.join(' AND '):''} ORDER BY ${time} DESC,id DESC LIMIT ?`,...params,limit+1),more=rows.length>limit,items=rows.slice(0,limit),last=items.at(-1);
  return {items,nextCursor:more?Buffer.from(JSON.stringify({filter:revision(filters),time:last[time],id:last.id})).toString('base64url'):null};
 }
 export function goalSummary(s,goalId) {
- const goal=s.requireGoal(goalId),cfg=JSON.parse(goal.config_json),participants=s.rows('SELECT * FROM participants WHERE goal_id=?',goalId),tasks=s.rows('SELECT * FROM tasks WHERE goal_id=?',goalId),approvals=s.rows("SELECT * FROM approvals WHERE goal_id=? AND status='pending'",goalId);
+ const goal=s.requireGoal(goalId),cfg=JSON.parse(goal.config_json),participants=s.participantStatus(goalId),tasks=s.taskStatus(goalId),approvals=s.rows("SELECT * FROM approvals WHERE goal_id=? AND status='pending'",goalId);
  const taskStates=new Map(tasks.map(t=>[t.id,t.status]));
  return {goal,limits:cfg.limits,baseline:cfg.baseline||null,participants,tasks,approvals,blocker:approvals.length?'approval':!['queued','running','completed'].includes(goal.status)?goal.status:tasks.some(t=>t.status==='pending'&&JSON.parse(t.depends_json).some(id=>taskStates.get(id)!=='verified'))?'dependencies':null};
 }

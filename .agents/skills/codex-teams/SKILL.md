@@ -39,7 +39,11 @@ Use this when the user selects persistent CLI/MCP/dashboard goals. The service
 and project must be on that machine, with the user's own supported ChatGPT login.
 Use `cteam service start`; always supply the calling chat cwd or an explicit
 project override to team tools. Initialize projects explicitly. Use `team_status`
-before resuming goals. Each participant has its own durable Codex thread; inspect
+before resuming goals. Set requested reporting lines with `team_roster`
+and `reportsTo` before calling `team_goal` with the chosen lead and participants.
+Check `team_status` for task ownership, workspaces, evidence and blockers.
+Native chat subagents never appear in this service dashboard.
+Each participant has its own durable Codex thread; inspect
 evidence and human approval controls. Never copy credentials, fall back to API
 keys, autoapprove, or expose the loopback service publicly. Follow the README for
 installation, recovery and stopping. `codex-teams` remains a CLI alias for `cteam`.

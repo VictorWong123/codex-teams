@@ -1,15 +1,26 @@
 import {test,after} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,existsSync,lstatSync,readlinkSync,symlinkSync,unlinkSync,rmSync} from 'node:fs';
+import {realpathSync,mkdtempSync,mkdirSync,writeFileSync,readFileSync,existsSync,lstatSync,readlinkSync,symlinkSync,unlinkSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,relative,resolve} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js';
-const scratch=mkdtempSync(join(tmpdir(),'cteam-alias-test-')),cli=resolve('src/cli.js'),mcp=resolve('src/mcp.js');
+const scratch=realpathSync(mkdtempSync(join(tmpdir(),'cteam-alias-test-'))),cli=resolve('src/cli.js'),mcp=resolve('src/mcp.js');
 after(()=>rmSync(scratch,{recursive:true,force:true}));
 function fixture(){const root=mkdtempSync(join(scratch,'case-')),home=join(root,'home'),bin=join(home,'.local','bin'),codexHome=join(home,'.codex'),config=join(codexHome,'config.toml'),state=join(root,'mcp.json'),log=join(root,'calls.jsonl'),codex=join(root,'codex');mkdirSync(bin,{recursive:true});mkdirSync(codexHome,{recursive:true});writeFileSync(config,'model = "preserved"\n[mcp_servers.unrelated]\ncommand = "unrelated"\nargs = [] # preserve\n');writeFileSync(codex,`#!${process.execPath}\nconst fs=require('node:fs'),path=require('node:path');const a=process.argv.slice(2),config=path.join(process.env.CODEX_HOME,'config.toml'),log=${JSON.stringify(log)};fs.appendFileSync(log,JSON.stringify(a)+'\\n');let text=fs.readFileSync(config,'utf8'),entries=[{name:'unrelated',transport:{command:'unrelated',args:[]}}];const marker='[mcp_servers.codex-teams]',at=text.indexOf(marker);if(at>=0){const part=text.slice(at),command=part.match(/command = (.+)/),args=part.match(/args = (.+)/);entries.push({name:'codex-teams',transport:{command:JSON.parse(command[1]),args:JSON.parse(args[1])}});}if(a[1]==='list')console.log(JSON.stringify(entries));else if(a[1]==='add'){const atArgs=a.indexOf('--');if(at>=0)text=text.slice(0,at);fs.writeFileSync(config,text+marker+'\\ncommand = '+JSON.stringify(a[atArgs+1])+'\\nargs = '+JSON.stringify(a.slice(atArgs+2))+'\\n');}else if(a[1]==='get'){const entry=entries.find(e=>e.name===a[2]);if(!entry)process.exit(1);console.log(JSON.stringify(entry));}else if(a[1]==='remove'){if(at>=0)fs.writeFileSync(config,text.slice(0,at));}else process.exit(2);`,{mode:0o755});const env={...process.env,HOME:home,CODEX_HOME:codexHome,CODEX_BIN:codex,CODEX_TEAMS_DATA:join(root,'data'),CODEX_TEAMS_PORT:'59993'};return {root,home,bin,codexHome,config,state,log,env};}
-function run(f,args,command=cli){return spawnSync(process.execPath,[command,...args],{env:f.env,cwd:f.root,encoding:'utf8',timeout:15000});}
+// The fixture's HOME does not isolate launchctl from the signed-in Mac user.
+const launchctlStub=join(scratch,'launchctl.cjs');
+writeFileSync(launchctlStub,`
+ const cp=require('node:child_process'),run=cp.spawnSync;
+ cp.spawnSync=(command,args,opts)=>{
+  if(command!=='/bin/launchctl')return run(command,args,opts);
+  if(args[0]!=='print')throw new Error('Unexpected LaunchAgent mutation in fixture');
+  return {status:113};
+ };
+ require('node:module').syncBuiltinESMExports();
+`);
+function run(f,args,command=cli){return spawnSync(process.execPath,['--require',launchctlStub,command,...args],{env:f.env,cwd:f.root,encoding:'utf8',timeout:15000});}
 test('package exposes cteam plus compatible CLI and unchanged MCP bin',()=>{const pkg=JSON.parse(readFileSync('package.json','utf8'));assert.equal(pkg.name,'codex-teams');assert.equal(pkg.bin.cteam,'src/cli.js');assert.equal(pkg.bin['codex-teams'],'src/cli.js');assert.equal(pkg.bin['codex-teams-mcp'],'src/mcp.js');});
 test('install creates both owned aliases, both work, and registers the existing MCP/cteam usage skill',()=>{const f=fixture(),installed=run(f,['install']);assert.equal(installed.status,0,installed.stderr);const result=JSON.parse(installed.stdout);assert.equal(result.cli,join(f.bin,'cteam'));assert.equal(result.compatibilityCli,join(f.bin,'codex-teams'));for(const name of ['cteam','codex-teams']){assert.equal(readlinkSync(join(f.bin,name)),cli);const help=run(f,['help'],join(f.bin,name));assert.equal(help.status,0);assert.ok(help.stdout.startsWith(`cteam ${JSON.parse(readFileSync('package.json','utf8')).version} `));}const skill=readFileSync(join(f.codexHome,'skills','codex-teams','SKILL.md'),'utf8');assert.match(skill,/cteam service start/);assert.equal(skill,readFileSync('.agents/skills/codex-teams/SKILL.md','utf8'));const entries=JSON.parse(spawnSync(f.env.CODEX_BIN,['mcp','list','--json'],{env:f.env,encoding:'utf8'}).stdout);assert.ok(entries.some(e=>e.name==='codex-teams'&&e.transport.args.includes(mcp)));assert.ok(entries.some(e=>e.name==='unrelated'));assert.equal(run(f,['install']).status,0);});
 test('either alias collision including dangling foreign links refuses before touching config or other alias',()=>{for(const name of ['cteam','codex-teams'])for(const kind of ['file','broken-link']){const f=fixture(),path=join(f.bin,name);if(kind==='file')writeFileSync(path,'unrelated');else symlinkSync('/unrelated/missing-command',path);const before=readFileSync(f.config,'utf8'),result=run(f,['install']);assert.notEqual(result.status,0);assert.match(result.stderr,/Refusing to replace existing/);assert.equal(readFileSync(f.config,'utf8'),before);assert.equal(existsSync(f.log),false);assert.equal(existsSync(join(f.bin,name==='cteam'?'codex-teams':'cteam')),false);assert.ok(lstatSync(path));}});

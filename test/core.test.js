@@ -1,11 +1,11 @@
 import { request as httpRequest } from 'node:http';
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
-const scratch=mkdtempSync(join(tmpdir(),'codex-teams-test-'));process.env.CODEX_TEAMS_DATA=join(scratch,'data');
+const scratch=realpathSync(mkdtempSync(join(tmpdir(),'codex-teams-test-')));process.env.CODEX_TEAMS_DATA=join(scratch,'data');
 const {initializeProject}=await import('../src/project.js');const {ProjectStore,Registry}=await import('../src/db.js');const {Orchestrator}=await import('../src/orchestrator.js');const {createService}=await import('../src/service.js');const {saveConfig,validateConfig}=await import('../src/config.js');const {approvalResponse}=await import('../src/approvals.js');const {applicableCommand}=await import('../src/evidence.js');
 after(()=>rmSync(scratch,{recursive:true,force:true}));
 let number=0;function fixture(){const root=mkdtempSync(join(scratch,'project-'));const {config}=initializeProject(root);const store=()=>new ProjectStore(root,JSON.parse(readFileSync(join(root,'.codex-teams/team.json'),'utf8')));const s=store(),r=new Registry(),registry={concurrency:limits=>r.concurrency(limits),list:()=>r.list().filter(p=>p.root===root),find:ref=>r.find(ref),authToken:()=>r.authToken(),alias:(...a)=>r.alias(...a)};return {root,s,store,config,registry};}
@@ -66,3 +66,113 @@ test('internal self-test budget accepts remaining allowance and rejects widening
   assert.deepEqual(approvalResponse(method,input,params),input);
   assert.throws(()=>approvalResponse(method,{answers:{other:{answers:['yes']}}},params),/Unknown input question/);
  });
+
+test('manager references are stable, acyclic, and snapshotted under the chosen lead',()=>{
+ const f=fixture(),[lead,manager,worker]=f.config.agents;
+ try{
+  worker.reportsTo='missing';
+  assert.throws(()=>validateConfig(f.config),/Unknown manager/);
+  worker.reportsTo=manager.name;manager.reportsTo=worker.id;
+  assert.throws(()=>validateConfig(f.config),/cycle/);
+  manager.reportsTo=lead.id;
+  assert.equal(saveConfig(f.root,f.config).agents[2].reportsTo,manager.id);
+  const s=f.store();
+  try{
+   const g=s.createGoal('Snapshot'),subset=s.createGoal('Subset',{participants:[worker.id]});
+   assert.equal(s.goalAgent(g.id,worker.id).reportsTo,manager.id);
+   assert.equal(s.goalAgent(subset.id,worker.id).reportsTo,lead.id);
+   assert.equal(s.goalAgent(s.createGoal('Change lead',{lead:worker.id}).id,worker.id).reportsTo,null);
+   const current=structuredClone(f.config);current.agents[2].reportsTo=null;saveConfig(f.root,current);
+   assert.equal(s.goalAgent(g.id,worker.id).reportsTo,manager.id);
+   s.addParticipant(subset.id,manager.id);
+   assert.equal(s.goalAgent(subset.id,worker.id).reportsTo,lead.id);
+  }finally{s.close();}
+ }finally{f.s.close();}
+});
+
+test('scoped lead → manager → worker delegation routes evidence up through manager before lead',async()=>{
+ const f=fixture(),[lead,manager,worker]=f.config.agents;
+ worker.reportsTo=manager.id;saveConfig(f.root,f.config);
+ const app=new FakeApp(),port=50600+Math.floor(Math.random()*500),service=await createService({port,registry:f.registry,appServer:app});
+ const o=service.orchestrator;clearInterval(o.timer);
+ const s=f.store(),g=s.createGoal('Build with delegated review');
+ const send=async (actor,path,body={})=>{
+  const response=await fetch(`http://127.0.0.1:${port}/api/${path}`,{method:'POST',headers:{'content-type':'application/json','x-codex-teams-request':'1',authorization:`Bearer ${o.scopeToken(s.id,g.id,actor.id)}`,'x-codex-teams-agent':actor.id,'x-codex-teams-goal':g.id,'x-codex-teams-project':s.id},body:JSON.stringify(body)});
+  return response.json();
+ };
+ const finish=actor=>{
+  const [[threadId,a]]=[...o.active];assert.equal(a.agent,actor.id);
+  if(actor===worker)app.emit('notification',{method:'item/completed',params:{threadId,turnId:a.codexTurnId,item:{id:'tests',type:'commandExecution',command:'npm test',aggregatedOutput:'# pass 4\n# fail 0',exitCode:0}}});
+  app.emit('notification',{method:'turn/completed',params:{threadId,turn:{id:a.codexTurnId,status:'completed'}}});
+ };
+ try{
+  await o.tick();
+  await assert.rejects(createService({port,registry:f.registry,appServer:new FakeApp()}),{code:'EADDRINUSE'});
+  assert.equal(s.requireGoal(g.id).status,'running','a second launch must not recover active turns');
+  assert.match(app.calls.find(c=>c.method==='thread/start').params.developerInstructions,/direct reports/i);
+  assert.ok((await send(lead,'messages',{recipient:manager.id,body:'Delegate tests'})).id);
+  finish(lead);await o.tick();
+  const input={title:'Build and test',owner:worker.id,criteria:'Tests pass',assigned_by:lead.id};
+  assert.match((await send(worker,'tasks',{...input,owner:manager.id})).error,/direct report/);
+  assert.match((await send(manager,'tasks',{title:'Unassigned'})).error,/direct report/);
+  const task=await send(manager,'tasks',input);assert.equal(s.task(task.id).assigned_by,manager.id);
+  finish(manager);await o.tick();finish(worker);
+  assert.equal(s.task(task.id).status,'review');
+  assert.equal(s.status().tasks[0].reviewer_id,manager.id);
+  assert.match((await send(manager,`tasks/${task.id}/verify`)).error,/lead/);
+  assert.match((await send(lead,`tasks/${task.id}/verify`)).error,/manager review/);
+  await o.tick();
+  assert.match((await send(lead,`tasks/${task.id}/verify`)).error,/manager review/);
+  assert.match((await send(manager,`tasks/${task.id}/claim`)).error,/review/);
+  const [[threadId,active]]=[...o.active];
+  app.emit('notification',{method:'item/completed',params:{threadId,turnId:active.codexTurnId,item:{id:'summary',type:'agentMessage',text:'Manager inspected the tests'}}});
+  finish(manager);
+  await o.tick();
+  assert.equal([...o.active.values()][0].agent,lead.id);
+  assert.match(app.calls.filter(c=>c.method==='turn/start').at(-1).params.input[0].text,/Manager inspected the tests/);
+  assert.equal(s.status().tasks[0].reviewer_id,lead.id);
+  assert.equal((await send(lead,`tasks/${task.id}/verify`)).status,'verified');
+  assert.equal((await send(lead,`goals/${g.id}/complete`)).status,'completed');
+  finish(lead);await o.tick();assert.equal(o.active.size,0);
+  assert.equal(app.calls.filter(c=>c.method==='thread/start').length,3);
+  assert.equal(app.calls.filter(c=>c.method==='thread/resume').length,2);
+  assert.equal(s.status().participants.filter(p=>p.goal_id===g.id&&p.workspace===f.root).length,3);
+ }finally{await service.close();s.close();f.s.close();}
+});
+
+test('revising a task cancels only its queued manager review before redispatch',async()=>{
+ const f=fixture(),[lead,manager,worker]=f.config.agents;
+ worker.reportsTo=manager.id;saveConfig(f.root,f.config);
+ const app=new FakeApp(),port=51500+Math.floor(Math.random()*500),service=await createService({port,registry:f.registry,appServer:app});
+ const o=service.orchestrator;clearInterval(o.timer);
+ const s=f.store(),g=s.createGoal('Correction test');
+ try{
+  s.db.prepare("UPDATE goals SET status='running' WHERE id=?").run(g.id);
+  const task=s.createTask(g.id,{title:'Build',owner:worker.id},manager.id);
+  await o.tick();
+  const [[threadId,a]]=[...o.active];
+  app.emit('notification',{method:'turn/completed',params:{threadId,turn:{id:a.codexTurnId,status:'completed'}}});
+  const reviewId=s.task(task.id).review_message_id;
+  const other=s.sendMessage({goalId:g.id,sender:lead.id,recipient:manager.id,body:'Keep this',actionable:false});
+  const revise=()=>fetch(`http://127.0.0.1:${port}/api/tasks/${task.id}/revise`,{method:'POST',headers:{authorization:`Bearer ${f.registry.authToken()}`,'x-codex-teams-request':'1','content-type':'application/json'},body:JSON.stringify({project:s.id,instructions:'Fix the missing test'})});
+  assert.equal((await revise()).status,200);
+  assert.equal(s.row('SELECT status FROM messages WHERE id=?',reviewId).status,'cancelled');
+  assert.equal(s.row('SELECT status FROM messages WHERE id=?',other.id).status,'queued');
+  await o.tick();
+  assert.equal([...o.active.values()][0].agent,worker.id);
+  assert.equal(s.task(task.id).attempt,2);
+  const [[thread,active]]=[...o.active];
+  app.emit('notification',{method:'turn/completed',params:{threadId:thread,turn:{id:active.codexTurnId,status:'completed'}}});
+  const request=app.request.bind(app);
+  let release,entered;
+  const starting=new Promise(resolve=>entered=resolve);
+  app.request=async(method,params)=>{
+   if(method==='thread/start'){entered();await new Promise(resolve=>release=resolve);}
+   return request(method,params);
+  };
+  const dispatch=o.tick();
+  await starting;
+  try{assert.equal((await revise()).status,409);}finally{release();await dispatch;}
+  assert.equal([...o.active.values()][0].reviewing.id,task.id);
+ }finally{await service.close();s.close();f.s.close();}
+});
