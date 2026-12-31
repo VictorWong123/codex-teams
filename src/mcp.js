@@ -5,6 +5,8 @@ import { join, isAbsolute } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import {teamRunSchema} from './team-run.js';
+import {SERVICE_PORT, PROTOCOL_VERSION} from './constants.js';
 import { api } from "./http-client.js";
 import { Registry } from "./db.js";
 import { initializeProject } from "./project.js";
@@ -14,6 +16,25 @@ if(process.env.CODEX_TEAMS_MEMBER_CONTEXT==='1')throw new Error('Human MCP is un
 const server=new McpServer({name:"codex-teams",version:"0.1.5-rc.1"}), out=v=>({content:[{type:"text",text:JSON.stringify(v,null,2)}]});
 const context={cwd:z.string().refine(isAbsolute,'Caller cwd must be absolute').optional().describe("Calling Codex chat's working directory"),project:z.string().optional().describe("Explicit initialized project path")};
 function p(i){if(!i.cwd&&!i.project)throw new Error("cwd or project is required; Codex Teams never uses a global current project");const registered=i.project&&new Registry().find(i.project);if(i.project&&!registered&&!i.cwd&&!isAbsolute(i.project))throw new Error("Relative project override requires an explicit caller cwd");return resolveProject(i.cwd,registered?.root||i.project);}
+async function checkService(){
+ let health;
+ try{
+  const response=await fetch('http://127.0.0.1:'+SERVICE_PORT+'/health',{signal:AbortSignal.timeout(1500),redirect:'error'});
+  if(response.ok)health=await response.json();
+ }catch{}
+ if(!health)throw new Error('Codex Teams service unavailable. Run cteam service start and cteam doctor.');
+ if(health.version!=='0.1.5-rc.1'||health.protocolVersion!==PROTOCOL_VERSION||!health.capabilities?.includes('team_run'))
+  throw new Error('Codex Teams version mismatch. Install matching service and MCP, then restart both.');
+}
+// Keep legacy tools discoverable even when the service needs attention.
+checkService().catch(error=>console.error(error.message));
+server.registerTool('team_run',{
+ description:'Only on an explicit user request to run a team. Supply absolute caller cwd or explicit project. Choose the smallest team, include lead in roles and give each other role a selected manager. New roles need purpose and instructions. Default to read-only, inherit only for authorized implementation. Reuse key and payload on retry. preview=true validates without dispatch or setup.',
+ inputSchema:teamRunSchema
+},async input=>{
+ await checkService();
+ return out(await api('/api/team/run',{method:'POST',body:input}));
+});
 server.registerTool("team_initialize",{description:"Initialize a persistent team for a project only when the user explicitly requests it",inputSchema:{project:z.string().refine(isAbsolute,'Initialization requires an absolute project path')}},async i=>out(initializeProject(i.project)));
 server.registerTool("team_goal",{description:"Have the project team execute a goal. Call only when the user requests team execution.",inputSchema:{...context,prompt:z.string().optional(),spec:z.string().optional(),baseline:z.literal("HEAD").optional(),title:z.string().optional(),lead:z.string().optional(),participants:z.array(z.string()).optional(),idempotencyKey:z.string().optional()}},async i=>{const x=p(i);return out(await api("/api/goals",{method:"POST",body:{...i,project:x.root}}));});
 server.registerTool("team_message",{description:"Message one configured agent; without goalId this starts a standalone assignment",inputSchema:{...context,recipient:z.string(),body:z.string(),goalId:z.string().uuid().optional(),actionable:z.boolean().default(true),idempotencyKey:z.string().optional()}},async i=>{const x=p(i);return out(await api("/api/messages",{method:"POST",body:{...i,project:x.root}}));});

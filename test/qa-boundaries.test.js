@@ -37,10 +37,16 @@ test('actual MCP SDK binds caller context, task scope and UUIDs and supports par
  const f=await fixture(),a=f.a.store(),b=f.b.store(),goal=a.createGoal('Caller goal'),other=b.createGoal('Daemon goal'),stopped=a.createGoal('Stopped goal');a.db.prepare("UPDATE goals SET status='stopped' WHERE id=?").run(stopped.id);
  const client=new Client({name:'qa-boundary-regression',version:'1.0.0'}),transport=new StdioClientTransport({command:process.execPath,args:[resolve('src/mcp.js')],cwd:f.daemon,env:{...process.env,CODEX_TEAMS_PORT:String(f.port)},stderr:'pipe'});
  try{
-  await client.connect(transport);assert.equal((await client.listTools()).tools.length,25);
+  await client.connect(transport);assert.equal((await client.listTools()).tools.length,26);
   const call=(name,args)=>client.callTool({name,arguments:{cwd:f.caller,project:'sub',...args}});
   const status=toolValue(await call('team_status',{}));assert.equal(status.project.root,f.a.root);
   assertToolError(await client.callTool({name:'team_status',arguments:{project:'sub'}}));
+  const submission={cwd:f.a.root,objective:'Inspect',criteria:['Report evidence'],lead:'coordinator',roles:[{name:'coordinator'},{name:'researcher',reportsTo:'coordinator'}],idempotencyKey:'sdk-run'};
+  assertToolError(await client.callTool({name:'team_run',arguments:{...submission,cwd:f.b.root,project:f.a.root}}));
+  const started=toolValue(await client.callTool({name:'team_run',arguments:submission}));
+  assert.equal(started.status,'queued');assert.equal(started.queueReason,'Project paused');
+  assert.equal(toolValue(await client.callTool({name:'team_run',arguments:submission})).goalId,started.goalId);
+  assert.equal(toolValue(await client.callTool({name:'team_handoff',arguments:{cwd:f.a.root,goalId:started.goalId}})).participants.length,2);
   const agent=a.findAgent('developer');const edited=toolValue(await call('team_roster',{agent:{id:agent.id,purpose:'Changed by stable ID'}}));assert.equal(edited.id,agent.id);assert.equal(edited.name,'developer');assert.equal(edited.purpose,'Changed by stable ID');
   const restricted=toolValue(await call('team_roster',{agent:{id:agent.id,permission:'read-only',enabled:false,instructions:'Preserve instructions'}}));
   const partial=toolValue(await call('team_roster',{agent:{id:agent.id,purpose:'Only purpose changes'}}));

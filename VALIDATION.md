@@ -1,5 +1,28 @@
 # Release validation history
 
+## Global installer verification
+
+Registration in a temporary home preserved an unrelated MCP entry. The
+isolated verifier found 26 tools. A separately budgeted live test reached
+its 15-minute wall limit while the Mac slept after one turn started. No
+worker output was produced. This attempt did not pass live acceptance.
+
+## Global MCP and Mac installation (unreleased)
+
+- All **116 tests passed**, including Chromium and a mocked lead → manager →
+  worker cycle with correction and review. `npm run check` passed. Both
+  `npm audit --omit=dev` and the private runtime lockfile audit reported zero
+  known vulnerabilities. The packed verifier found 26 tools on Node 22.22.1.
+- The installed macOS LaunchAgent started, stopped and restarted. Global Codex
+  0.180.0 configuration stayed unchanged. Private Codex 0.163.0 verified the
+  existing ChatGPT login and opened three separate ephemeral threads for
+  preflight checks. These checks used **zero new live model turns**.
+- Fresh Codex sessions discovered `team_run` and the user skill in three other
+  projects. Read-only SDK previews resolved each project with unchanged Git status.
+- Four legacy database copies migrated from schema 0 to 2 and reopened.
+  The previous runner reopened schema 0 backup copies. All prior goals remained
+  paused or stopped and consumed zero turns.
+
 ## Combined PR #4/#5 verification — 2026-10-28 (unreleased)
 
 Integrated native Cloud setup at `8f68d23` with the reliability/usability branch

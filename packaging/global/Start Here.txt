@@ -1,0 +1,58 @@
+Codex Teams Global • 0.1.5-rc.1 prerelease
+
+For a new installation on macOS or Linux (Apple silicon/ARM64 or x86-64).
+Requires Node.js 22.22 or newer, npm, Git, network access and your own
+Codex account with ChatGPT sign-in. Install as your usual user, without sudo.
+This ZIP is a script installer, not a signed or notarized macOS application.
+
+1. Get the ZIP and matching .sha256 from
+   https://github.com/VictorWong123/codex-teams/releases/tag/v0.1.5-rc.1
+   In the download directory verify the ZIP before opening the installer:
+   shasum -a 256 -c Codex-Teams-Global-v0.1.5-rc.1.zip.sha256
+   On Linux use sha256sum -c instead. Stop on a mismatch.
+2. Extract the full ZIP into a new folder. Review the scripts before running.
+   On macOS open Install.command. Or, in Terminal in the extracted folder:
+   sh Install.command
+   For a temporary dependency and transport check only:
+   sh Install.command --verify-only
+3. If you haven't signed in to Codex, run:
+   ~/.local/share/codex-teams-global/runtime/node_modules/.bin/codex login
+   Sign in with ChatGPT. Never copy tokens or supply API keys.
+4. Restart Codex. In a new project chat try:
+   “Preview a Codex Teams review of this project without starting it.”
+   To start work explicitly:
+   “Use Codex Teams to review this project's tests and report gaps.”
+   Codex usage limits apply. The dashboard is optional. Keep your computer awake.
+
+What changes
+The installer fetches locked dependencies and private Codex CLI 0.163.0
+from npm into ~/.local/share/codex-teams-global, verifies them in isolation,
+adds ~/.local/bin/cteam and codex-teams, registers a user MCP and installs
+a routing skill under ~/.codex. It backs up existing config.toml before editing.
+Keep the installed directory and Node.js in place. The ZIP and extracted
+folder can be removed after a successful install.
+
+The service listens on 127.0.0.1:47831. macOS uses a per-user LaunchAgent.
+On Linux run ~/.local/bin/cteam service start after reboot. Project files stay
+local. Model calls send task context to Codex. The first real team request
+can create .codex-teams/team.json in your project.
+
+Troubleshooting and removal
+This installer requires the default Codex home, no CODEX_BIN or Teams overrides,
+and no existing Teams installation, state or process. It does not upgrade.
+Do not delete old state to force installation. Review the upgrade and backup
+instructions in package/README.md.
+
+If installation stopped after registration began, keep the installed directory.
+Check ~/.local/bin/cteam doctor and ~/.local/bin/cteam service status.
+For an installed but stopped service use ~/.local/bin/cteam service start.
+If the aliases are missing, replace ~/.local/bin/cteam in these commands with
+node ~/.local/share/codex-teams-global/src/cli.js.
+
+To remove this installation, first finish active work. Run:
+   ~/.local/bin/cteam service stop
+   ~/.local/bin/cteam uninstall
+After both succeed, move ~/.local/share/codex-teams-global to Trash and
+restart Codex. Project files, history and state remain. On macOS state lives
+in ~/Library/Application Support/codex-teams. Linux uses
+${XDG_STATE_HOME:-~/.local/state}/codex-teams.

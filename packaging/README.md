@@ -1,3 +1,22 @@
+# Compact global MCP installer
+
+From the repository root, use Python 3.9+ and Git to package a reviewed commit.
+Choose an empty output directory outside the checkout.
+
+```sh
+out=$(mktemp -d)
+python3 packaging/build-global.py HEAD "$out"
+(cd "$out" && shasum -a 256 -c *.zip.sha256 && unzip -q *.zip &&
+  cd "Codex Teams Global" && sh Install.command --verify-only)
+```
+
+The builder uses tracked files from the selected commit, records the commit
+and file digests in the ZIP manifest and writes a separate SHA-256 checksum.
+Verification downloads locked dependencies in temporary storage, checks the
+private CLI version and exercises the isolated CLI and MCP verifier. It skips
+global registration, login and model work. See [Start Here](global/Start%20Here.txt)
+for installation, recovery and removal. The standalone package below is separate.
+
 # Compact Mac package
 
 Build from the repository root on macOS with a clean, committed revision.

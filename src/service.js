@@ -9,7 +9,8 @@ import { readFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { timingSafeEqual } from 'node:crypto';
-import { SERVICE_PORT, DATA_DIR } from './constants.js';
+import {teamRun} from './team-run.js';
+import { PROTOCOL_VERSION, SERVICE_PORT, DATA_DIR } from './constants.js';
 import { loadConfig, saveConfig, agentSchema } from './config.js';
 import { ProjectStore, Registry } from './db.js';
 import { Orchestrator } from './orchestrator.js';
@@ -25,7 +26,7 @@ export async function createService({port=SERVICE_PORT,registry=new Registry(),a
   const origin=req.headers.origin;if(origin&&![`http://127.0.0.1:${port}`,`http://localhost:${port}`].includes(origin))throw failure(403,'Invalid Origin');
   if(req.headers['sec-fetch-site']==='cross-site')throw failure(403,'Cross-site request rejected');
   const url=new URL(req.url,`http://127.0.0.1:${port}`);
-  if(req.method==='GET'&&url.pathname==='/health')return send(res,200,{ok:true,version:'0.1.5-rc.1',codexConnected:orchestrator.ready});
+  if(req.method==='GET'&&url.pathname==='/health')return send(res,200,{ok:true,version:'0.1.5-rc.1',codexConnected:orchestrator.ready,capabilities:['team_run'],protocolVersion:PROTOCOL_VERSION});
   if(!url.pathname.startsWith('/api/')){if(req.method!=='GET')throw failure(405,'GET required');return staticFile(url.pathname,res);}
   if(req.headers['x-codex-teams-request']!=='1')throw failure(403,'CSRF header required');
   const bearer=(req.headers.authorization||'').replace(/^Bearer /,'');let scoped=null;
@@ -35,6 +36,10 @@ export async function createService({port=SERVICE_PORT,registry=new Registry(),a
   }else if(req.headers['x-codex-teams-agent'])throw failure(403,'Master credentials cannot impersonate members');
   if(url.pathname==='/api/shutdown'&&req.method==='POST'){if(scoped)throw failure(403,'Human only');send(res,200,{stopped:true});setImmediate(()=>server.emit('shutdown'));return;}
   const body=await readBody(req),route=url.pathname.slice(5).split('/').filter(Boolean),method=req.method;
+  if(url.pathname==='/api/team/run'&&method==='POST'){
+   if(scoped)throw failure(403,'Member cannot create teams');
+   return send(res,200,await teamRun(body,orchestrator));
+  }
   if(route[0]==='projects'&&route.length===1&&method==='GET'){if(scoped)throw failure(403,'Human only');return send(res,200,registry.list());}
   if(route[0]==='doctor'&&method==='GET'){if(scoped)throw failure(403,'Human only');return send(res,200,{...await doctor(registry.find(url.searchParams.get('project'))?.root||url.searchParams.get('project')||undefined),diagnostics:[...orchestrator.diagnostics].map(([project,error])=>({project,...error}))});}
   if(route[0]==='service-config'&&route.length===1){if(scoped)throw failure(403,'Human only');return send(res,200,method==='POST'?registry.setConcurrency(body.concurrency):{concurrency:registry.concurrency()});}

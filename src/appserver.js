@@ -1,11 +1,11 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createInterface } from "node:readline";
 import { EventEmitter } from "node:events";
-import { PROTOCOL_VERSION } from "./constants.js";
+import { codexExecutable, PROTOCOL_VERSION } from "./constants.js";
 
 export class AppServer extends EventEmitter {
-  constructor({codex=process.env.CODEX_BIN||"codex",env={}}={}) { super(); this.codex=codex; this.env=env; this.seq=0; this.pending=new Map(); this.child=null; }
-  checkVersion(){const v=spawnSync(this.codex,["--version"],{encoding:"utf8"});if(v.status!==0)throw new Error(`Codex unavailable: ${v.stderr}`);if(v.stdout.trim()!==`codex-cli ${PROTOCOL_VERSION}`)throw new Error(`Unsupported Codex version; expected exactly ${PROTOCOL_VERSION}, got ${v.stdout.trim()}`);}
+  constructor({codex=codexExecutable(),env={}}={}) { super(); this.codex=codex; this.env=env; this.seq=0; this.pending=new Map(); this.child=null; }
+  checkVersion(){const v=spawnSync(this.codex,["--version"],{encoding:"utf8",timeout:5000});if(v.status!==0)throw new Error(`Codex unavailable. Install pinned Codex CLI ${PROTOCOL_VERSION} and run cteam doctor`);if(v.stdout.trim()!==`codex-cli ${PROTOCOL_VERSION}`)throw new Error(`Unsupported Codex version; expected exactly ${PROTOCOL_VERSION}, got ${v.stdout.trim()}`);}
   async start(){
     this.checkVersion(); const env={...process.env,...this.env,CODEX_TEAMS_MEMBER_CONTEXT:'1'}; delete env.OPENAI_API_KEY; delete env.CODEX_API_KEY;
     this.child=spawn(this.codex,["app-server","--listen","stdio://"],{stdio:["pipe","pipe","pipe"],env});

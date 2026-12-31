@@ -2,12 +2,12 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync, copyFile
 import { homedir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { DATA_DIR, SERVICE_PORT } from './constants.js';
+import { codexExecutable, DATA_DIR, SERVICE_PORT } from './constants.js';
 import { updateMcpConfiguration } from './mcp-config.js';
 import { ensureDir } from './util.js';
 import { OWNED_MARKER as owned, controlLaunchAgent, validateOwnedLaunchAgentPlist, assertCanonicalLaunchAgentDestination } from './service-control.js';
 const run=(cmd,args)=>{const r=spawnSync(cmd,args,{encoding:'utf8'});if(r.status!==0)throw new Error(`${cmd} ${args[0]} failed: ${r.stderr||r.error?.message||'unknown error'}`);return r.stdout;};
-const codex=()=>process.env.CODEX_BIN||'codex';
+const codex=codexExecutable;
 const xml=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 export async function install({launchagent=false}={}){
  const usageSkill=readFileSync(new URL('../.agents/skills/codex-teams/SKILL.md',import.meta.url),'utf8');

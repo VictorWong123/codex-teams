@@ -2,18 +2,27 @@
 
 Codex Teams supports native teams inside an eligible Cloud/local chat and a separate persistent runner with a CLI, MCP server and dashboard. In the persistent runner, each goal snapshots an editable roster and gives each participating agent an independent durable Codex app-server thread. The goal chooses its lead. Direct messages, owned tasks/dependencies, captured evidence and lead verification coordinate work; idle roster members use no model turns.
 
-**Candidate:** 0.1.5-rc.1 on `main` · **Documentation:** this README and [release checks](RELEASE_CHECKLIST.md) · **License:** [MIT](LICENSE).
+## [Download the global MCP installer](https://github.com/VictorWong123/codex-teams/releases/tag/v0.1.5-rc.1)
 
-This is an unreleased verification candidate. It includes the security fixes,
-native workflow and reliability improvements integrated on main. No 0.1.5 tag or
-hosted-plugin listing is published.
+**0.1.5-rc.1 prerelease** · [Release checks](RELEASE_CHECKLIST.md) · [MIT](LICENSE)
+
+For fresh installations on macOS or Linux (arm64 or x64), install Node.js
+22.22 or later with npm and Git. Download the **Codex-Teams-Global** ZIP
+and its matching checksum from the release assets. Verify the checksum
+and extract the full ZIP. Follow [Start Here.txt](packaging/global/Start%20Here.txt).
+Open `Install.command` on macOS or run `sh Install.command` from the
+extracted folder. Setup downloads the locked dependencies and private Codex
+runtime. Use your own ChatGPT login, then restart Codex. The installer
+refuses existing Teams installations. For an isolated check without registering
+the service, run `sh Install.command --verify-only`.
+
 The old v0.1.4 archive still contains dependencies flagged by the later audit;
 use the reviewed candidate source when testing these changes. The npm registry
 name `codex-teams` belongs to a different distribution.
 
 | Platform/mode | Status |
 | --- | --- |
-| Local macOS runner | Historical live acceptance passed; this candidate's Mac installation/service checks are pending |
+| Local macOS runner | Global MCP discovery, previews in three projects and LaunchAgent controls passed. Delegation and correction used a mock app-server. See [validation](VALIDATION.md) for live test scope. |
 | Linux portable runner | Automated and isolated package checks run here; no system boot integration |
 | Native Cloud/local chat | Experimental; build/correction/failure/cancellation exercised in the existing Cloud chat; fresh-host and second-account checks pending |
 | Windows | Unsupported/unvalidated |
@@ -28,11 +37,54 @@ The primary command is **`cteam`**. **`codex-teams`** remains a compatible alias
 
 ## Delegating through a local team
 
-The local dashboard tracks goals submitted to its own service. Native chat
-subagents have separate histories. In a chat with the local integration,
-ask for **Codex Teams in persistent mode** and specify the project, lead,
-participants, work and acceptance criteria. Verify the returned goal ID in
-the dashboard. If the service is blocked, inspect the reason on the goal.
+After the one-time installation below, start a fresh Codex chat or terminal
+session in a project. Ask **“Use Codex Teams to fix checkout and verify the
+cart total.”** The calling agent selects the smallest useful hierarchy and
+submits one `team_run` request. No dashboard setup is required. For a dry run,
+ask **“Preview the Codex Teams plan for this project without starting it.”**
+Ordinary tasks and setup questions do not authorize team execution. Native
+chat subagents have separate histories.
+
+The coordinator tool requires an absolute caller `cwd` or an explicit `project`
+(absolute directory or registered ID). Supply only `project` for a different
+project. It resolves worktree aliases, the nearest initialized project or a
+verified Git root, and requires an explicit directory for a new non-Git project.
+Execution saves the roster in `.codex-teams/team.json` and registers the project.
+Existing roles keep their instructions, stable IDs and permissions. Changes
+to existing reporting lines and permission narrowing apply only to this goal.
+
+Example MCP arguments for a read-only preview:
+
+```json
+{
+  "cwd": "/absolute/path/to/checkout",
+  "objective": "Review the cart total calculation",
+  "criteria": ["Identify rounding errors and cite the affected lines"],
+  "lead": "coordinator",
+  "roles": [
+    {"name":"coordinator","purpose":"Coordinate review","instructions":"Verify evidence","permission":"read-only"},
+    {"name":"researcher","purpose":"Inspect totals","instructions":"Report sourced findings","permission":"read-only","reportsTo":"coordinator"}
+  ],
+  "idempotencyKey": "cart-review-001",
+  "preview": true
+}
+```
+
+Submit only on an explicit run request, omitting `preview`. Give every new goal
+a unique key. Retry a lost response with the same key and payload to get the
+original goal and its current state. Reusing a key with a different hierarchy,
+criteria, objective or baseline fails. Existing roles may use their stable ID
+in `name`. New roles require purpose and instructions. Set each non-lead's
+`reportsTo` to a selected manager or retain a saved selected manager.
+For implementation use a read-only lead and manager plus one developer with
+`inherit`. Multiple writers require a committed Git baseline. Choose
+`baseline` equal to `HEAD` only after reviewing any excluded dirty changes.
+
+Check progress in the same or a later chat with `team_goal_summary` and
+`team_read`. Ask for `team_handoff` to inspect evidence and local files.
+`cteam status --goal GOAL_ID` works from the initialized project. The local
+service continues while the Mac is awake. It does not send chat notifications.
+Approvals and recovery still require human action.
 
 In this checkout, choose **Edit → Reports to** on an agent card, then save
 before starting a goal. For example, using an initialized project with
@@ -48,7 +100,7 @@ The CLI and `team_roster` accept a manager name or ID in `reportsTo` and
 store the stable ID. Set it to `null` to report directly to the goal lead.
 Reassign reports before removing their manager. Each goal keeps its own
 reporting tree. The selected lead is the root. Omitted or disabled managers
-default to the lead. Adding a participant keeps existing assignments intact.
+default to the lead in legacy `team_goal` submissions. Adding a participant keeps existing assignments intact.
 
 For nested teams, the lead briefs managers through actionable messages.
 Managers assign deliverables with `create_task`. Members may assign only to
@@ -109,14 +161,28 @@ Requires Node **22.22.0 or later**, npm and **Codex CLI exactly 0.163.0**. Node'
 Build the candidate with `npm ci && npm pack` from this checkout. Run `npm run verify:install` before changing an existing installation. For a reviewed local installation:
 
 ```sh
-npm install -g @openai/codex@0.163.0
 npm install -g /absolute/path/to/codex-teams-0.1.5-rc.1.tgz
-codex --version                 # codex-cli 0.163.0
-codex login status              # reuse your own existing ChatGPT login
-cteam install             # backs up Codex config; adds one MCP + usage skill
-cteam service start
-cteam init /absolute/path/to/project
+runtime="$(npm root -g)/codex-teams/runtime"
+mkdir -p "$runtime"
+npm install --prefix "$runtime" --no-save @openai/codex@0.163.0
+"$runtime/node_modules/.bin/codex" --version
+"$runtime/node_modules/.bin/codex" login status
+cteam verify-install
+cteam install --launchagent     # macOS, starts the service at login
+cteam doctor
 ```
+
+Use a user-owned npm prefix. These steps are for a fresh installation. Before
+upgrading, inventory and pause existing work, back up state and configuration,
+and rehearse migration on an isolated copy. Keep the previous package and
+state together for rollback. Avoid opening upgraded stores with an old runner.
+Reinstall the private runtime after replacing the package. The installer,
+service and doctor prefer `CODEX_BIN`, then the private package runtime, then
+`codex` from PATH. This leaves the system CLI unchanged. On other platforms
+use `cteam install` followed by `cteam service start`. Restart Codex to refresh
+MCP discovery and the global routing skill. If the service is missing, run
+`cteam service status` and `cteam service start`. If versions differ, reinstall
+the matching MCP and service together. Use `cteam init` only for manual setup.
 
 The dashboard is optional: run `cteam dashboard` only if you want the browser view. If you are not already logged in, use `codex login` with your own supported ChatGPT account before requesting model work.
 
@@ -132,9 +198,9 @@ cteam install --launchagent
 cteam service status
 ```
 
-This installs one `~/Library/LaunchAgents/com.codex-teams.service.plist` with absolute Node, script and Codex executable paths. The user LaunchAgent starts at login and keeps the service alive while the Mac is awake. `cteam service stop` bootouts only the owned job so KeepAlive cannot immediately restart it; the plist stays installed. `cteam service start` bootstraps the owned plist when unloaded or kickstarts the owned loaded job without forcing an active service restart. A separately detached instance is shut down before bootstrap to avoid a port conflict. Ownership checks cover a canonical regular plist, the marker, exact label, expected Node runtime/service script and loaded plist path, and reject executable overrides; changed integration paths require reinstalling. Closing the dashboard/chat does not stop work. Sleep/shutdown stops local execution; no Cloud hosting or wake guarantee is implied. Changing Node/package installation paths requires reinstalling the LaunchAgent. Real `launchctl` stop/start behavior passed on the consumer Mac for v0.1.3; each new installation should still verify its own startup. Linux checks alone cannot establish it.
+This installs one `~/Library/LaunchAgents/com.codex-teams.service.plist` with absolute Node, script and Codex executable paths. The user LaunchAgent starts at login and keeps the service alive while the Mac is awake. `cteam service stop` bootouts only the owned job so KeepAlive cannot immediately restart it; the plist stays installed. `cteam service start` bootstraps the owned plist when unloaded or kickstarts the owned loaded job without forcing an active service restart. A separately detached instance is shut down before bootstrap to avoid a port conflict. Ownership checks cover a canonical regular plist, the marker, exact label, expected Node runtime/service script and loaded plist path, and reject executable overrides; changed integration paths require reinstalling. Closing the dashboard/chat does not stop work. Sleep/shutdown stops local execution; no Cloud hosting or wake guarantee is implied. Changing Node/package installation paths requires reinstalling the LaunchAgent. LaunchAgent start, stop and restart passed on macOS for this candidate. Verify startup on each new installation.
 
-On the Mac, these are the reversible manual equivalents for the owned integration (real consumer Mac controls passed on v0.1.3):
+On the Mac, these are the reversible manual equivalents for the owned integration:
 
 ```sh
 launchctl bootout "gui/$(id -u)/com.codex-teams.service"
@@ -332,7 +398,7 @@ cteam approvals resolve APPROVAL_ID --json '{"decision":"decline"}'
 
 The dashboard supports the same roster/configuration/specification edits, participants/lead selection, goals, messages, conversations, tasks/dependencies, evidence, notes, limits/usage, activity, interruption, goal/project controls and human approval responses. The dashboard can create tasks, request corrections and verify captured evidence as the goal lead, and displays criteria, dependencies and ownership. Save reusable goals in canonical JSON `specifications: [{"name":"…","prompt":"…","criteria":"…"}]`.
 
-Human MCP exposes 25 tools: `team_initialize`, `team_goal`, `team_message`, `team_status`, `team_control`, `team_interrupt`, `team_config`, `team_roster`, `team_reopen`, `team_add_participant`, `team_tasks`, `team_notes`, `team_conversations`, `team_approvals`, `team_recovery`, `team_service`, `team_dashboard`, `team_projects`, `team_doctor`, `team_read`, `team_goal_summary`, `team_handoff`, `team_budget`, `team_note_update`, and `team_preview`. Member MCP exposes only scoped status, task creation/claim/revision/verification, messages, notes and completion; identity is bound to service credentials. Members cannot approve human requests. Inherited MCP servers are disabled per member thread; their on-disk settings are preserved.
+Human MCP exposes 26 tools: `team_run`, `team_initialize`, `team_goal`, `team_message`, `team_status`, `team_control`, `team_interrupt`, `team_config`, `team_roster`, `team_reopen`, `team_add_participant`, `team_tasks`, `team_notes`, `team_conversations`, `team_approvals`, `team_recovery`, `team_service`, `team_dashboard`, `team_projects`, `team_doctor`, `team_read`, `team_goal_summary`, `team_handoff`, `team_budget`, `team_note_update`, and `team_preview`. Member MCP exposes only scoped status, task creation/claim/revision/verification, messages, notes and completion; identity is bound to service credentials. Members cannot approve human requests. Inherited MCP servers are disabled per member thread; their on-disk settings are preserved.
 
 ## Configuration, permissions and evidence
 

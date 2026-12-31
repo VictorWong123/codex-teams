@@ -1,12 +1,12 @@
 # 0.1.5-rc.1 verification and release candidate
 
-The unreleased candidate on `main` integrates native Cloud setup, the 19-item
+This prerelease candidate integrates native Cloud setup, the 19-item
 reliability/usability backlog and selected additional improvements.
 Its Linux/Chromium regression and isolated package evidence
 is recorded in `VALIDATION.md`; it does not close the separate host/account gates
 below. Before deploying against important state, make a backup and review the new
 schema, service concurrency migration, and inactive restore workflow in README.
-The human MCP inventory is now 25 tools; clients should refresh discovery after
+The human MCP inventory is now 26 tools; clients should refresh discovery after
 upgrading. No new release tag or consumer acceptance run is implied.
 
 Merging this candidate into `main` does not publish a new release tag or imply

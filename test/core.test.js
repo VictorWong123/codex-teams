@@ -8,7 +8,7 @@ import { EventEmitter } from 'node:events';
 const scratch=realpathSync(mkdtempSync(join(tmpdir(),'codex-teams-test-')));process.env.CODEX_TEAMS_DATA=join(scratch,'data');
 const {initializeProject}=await import('../src/project.js');const {ProjectStore,Registry}=await import('../src/db.js');const {Orchestrator}=await import('../src/orchestrator.js');const {createService}=await import('../src/service.js');const {saveConfig,validateConfig}=await import('../src/config.js');const {approvalResponse}=await import('../src/approvals.js');const {applicableCommand}=await import('../src/evidence.js');
 after(()=>rmSync(scratch,{recursive:true,force:true}));
-let number=0;function fixture(){const root=mkdtempSync(join(scratch,'project-'));const {config}=initializeProject(root);const store=()=>new ProjectStore(root,JSON.parse(readFileSync(join(root,'.codex-teams/team.json'),'utf8')));const s=store(),r=new Registry(),registry={concurrency:limits=>r.concurrency(limits),list:()=>r.list().filter(p=>p.root===root),find:ref=>r.find(ref),authToken:()=>r.authToken(),alias:(...a)=>r.alias(...a)};return {root,s,store,config,registry};}
+let number=0;function fixture(){const root=mkdtempSync(join(scratch,'project-'));const {config}=initializeProject(root);const store=()=>new ProjectStore(root,JSON.parse(readFileSync(join(root,'.codex-teams/team.json'),'utf8')));const s=store(),r=new Registry(),registry={data:()=>r.data(),concurrency:limits=>r.concurrency(limits),list:()=>r.list().filter(p=>p.root===root),find:ref=>r.find(ref),authToken:()=>r.authToken(),alias:(...a)=>r.alias(...a)};return {root,s,store,config,registry};}
 class FakeApp extends EventEmitter{constructor(){super();this.calls=[];this.seq=0;this.responses=[];}async start(){return {account:{type:'chatgpt'}};}async stop(){}respond(...v){this.responses.push(v);}respondError(...v){this.responses.push(v);}async request(method,params){this.calls.push({method,params});if(method==='thread/start'||method==='thread/resume')return {thread:{id:params.threadId||`thread-${++this.seq}`},modelProvider:'openai',model:params.model};if(method==='config/read')return {config:{mcp_servers:{'codex-teams':{command:'node'},human_alias:{command:'node'}}}};if(method==='mcpServerStatus/list')return {data:[{name:'codex_teams_member',runtimeStatus:'connected',tools:Object.fromEntries(['team_status','create_task','claim_task','verify_task','revise_task','message_agent','save_project_note','complete_goal'].map(x=>[x,{}]))}],nextCursor:null};if(method==='account/read')return {account:{type:'chatgpt'}};if(method==='thread/turns/list')return {data:[],nextCursor:null};if(method==='turn/start'){const id=`turn-${++this.seq}`;if(this.early){this.emit('notification',{method:'item/completed',params:{threadId:params.threadId,turnId:id,item:{id:'early',type:'agentMessage',text:'early captured output'}}});this.emit('notification',{method:'turn/completed',params:{threadId:params.threadId,turn:{id,status:'completed'}}});}return {turn:{id}};}return {};}}
 function orchestrator(f,app=new FakeApp()){return new Orchestrator({registry:f.registry,openProject:ref=>{const p=typeof ref==='string'?f.registry.find(ref):ref;return new ProjectStore(p.root,JSON.parse(readFileSync(join(p.root,'.codex-teams/team.json'),'utf8')));},appServer:app});}
 function capturedTurn(s,g,agent){const a=s.findAgent(agent);const id=`captured-${++number}`;s.db.prepare('INSERT INTO turns(id,goal_id,agent_id,thread_id,status,prompt,started_at) VALUES(?,?,?,?,?,?,?)').run(id,g.id,a.id,`t-${id}`,'completed','test',new Date().toISOString());return id;}
@@ -92,10 +92,13 @@ test('manager references are stable, acyclic, and snapshotted under the chosen l
 
 test('scoped lead → manager → worker delegation routes evidence up through manager before lead',async()=>{
  const f=fixture(),[lead,manager,worker]=f.config.agents;
- worker.reportsTo=manager.id;saveConfig(f.root,f.config);
  const app=new FakeApp(),port=50600+Math.floor(Math.random()*500),service=await createService({port,registry:f.registry,appServer:app});
  const o=service.orchestrator;clearInterval(o.timer);
- const s=f.store(),g=s.createGoal('Build with delegated review');
+ const submission=await fetch('http://127.0.0.1:'+port+'/api/team/run',{method:'POST',
+  headers:{authorization:'Bearer '+f.registry.authToken(),'x-codex-teams-request':'1','content-type':'application/json'},
+  body:JSON.stringify({cwd:f.root,objective:'Build with delegated review',criteria:['Tests pass'],idempotencyKey:'delegation',
+   lead:lead.name,roles:[{name:lead.name},{name:manager.name,reportsTo:lead.name},{name:worker.name,reportsTo:manager.name}]})});
+ const s=f.store(),g={id:(await submission.json()).goalId};
  const send=async (actor,path,body={})=>{
   const response=await fetch(`http://127.0.0.1:${port}/api/${path}`,{method:'POST',headers:{'content-type':'application/json','x-codex-teams-request':'1',authorization:`Bearer ${o.scopeToken(s.id,g.id,actor.id)}`,'x-codex-teams-agent':actor.id,'x-codex-teams-goal':g.id,'x-codex-teams-project':s.id},body:JSON.stringify(body)});
   return response.json();
@@ -131,11 +134,14 @@ test('scoped lead → manager → worker delegation routes evidence up through m
   assert.equal([...o.active.values()][0].agent,lead.id);
   assert.match(app.calls.filter(c=>c.method==='turn/start').at(-1).params.input[0].text,/Manager inspected the tests/);
   assert.equal(s.status().tasks[0].reviewer_id,lead.id);
+  await send(lead,`tasks/${task.id}/revise`,{instructions:'Cover the edge case'});
+  finish(lead);await o.tick();finish(worker);await o.tick();finish(manager);await o.tick();
+  assert.equal(s.task(task.id).attempt,2);
   assert.equal((await send(lead,`tasks/${task.id}/verify`)).status,'verified');
   assert.equal((await send(lead,`goals/${g.id}/complete`)).status,'completed');
   finish(lead);await o.tick();assert.equal(o.active.size,0);
   assert.equal(app.calls.filter(c=>c.method==='thread/start').length,3);
-  assert.equal(app.calls.filter(c=>c.method==='thread/resume').length,2);
+  assert.equal(app.calls.filter(c=>c.method==='thread/resume').length,5);
   assert.equal(s.status().participants.filter(p=>p.goal_id===g.id&&p.workspace===f.root).length,3);
  }finally{await service.close();s.close();f.s.close();}
 });

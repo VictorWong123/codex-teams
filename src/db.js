@@ -28,10 +28,10 @@ CREATE INDEX IF NOT EXISTS idx_turns_status ON turns(status);
 `;
 
 export class ProjectStore {
-  constructor(root, config) {
+  constructor(root, config,{sync=true}={}) {
     this.root = root; this.config = validateConfig(config); this.id = projectId(root);
     const dir = ensureDir(join(DATA_DIR, "projects", this.id));
-    this.db = new DatabaseSync(join(dir, "state.sqlite"));try{if(this.db.prepare('PRAGMA user_version').get().user_version>STATE_VERSION)throw new Error('State was written by a newer Codex Teams version');this.db.exec(schema);migrate(this.db);ensureQueryIndexes(this.db);this.syncRoster(this.config.agents);}catch(e){this.db.close();throw e;}
+    this.db = new DatabaseSync(join(dir, "state.sqlite"));try{if(this.db.prepare('PRAGMA user_version').get().user_version>STATE_VERSION)throw new Error('State was written by a newer Codex Teams version');this.db.exec(schema);migrate(this.db);ensureQueryIndexes(this.db);if(sync)this.syncRoster(this.config.agents);}catch(e){this.db.close();throw e;}
   }
   syncRoster(agents) {
     const existing=this.rows('SELECT * FROM agents'),byId=new Map(existing.map(a=>[a.id,a])),wanted=new Set(agents.map(a=>a.id));
@@ -50,24 +50,24 @@ export class ProjectStore {
     this.db.prepare(`INSERT INTO agents(id,name,purpose,instructions,model,enabled,created_at,updated_at,permission) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,purpose=excluded.purpose,instructions=excluded.instructions,model=excluded.model,enabled=excluded.enabled,permission=excluded.permission,updated_at=excluded.updated_at`).run(a.id,a.name,a.purpose,a.instructions,a.model||this.config.defaultModel,a.enabled?1:0,existing?.created_at||ts,ts,a.permission);
     return agent(this.row("SELECT * FROM agents WHERE id=?",a.id),this.config);
   }
-  createGoal(prompt,{title=prompt.slice(0,80),lead,participants,idempotencyKey,baseline,budgetLocked=false}={}) {
+  createGoal(prompt,{title=prompt.slice(0,80),lead,participants,idempotencyKey,baseline,budgetLocked=false}={},run) {
     if(typeof prompt!=="string"||!prompt.trim()||prompt.length>100000)throw new Error("Goal prompt must contain 1–100000 characters");
-    const goalKey=idempotencyKey?json(['goal',idempotencyKey]):null,request={prompt,title,lead:lead??null,participants:participants??null,baseline:baseline??null};
-    if(goalKey){const old=this.row('SELECT result_json FROM idempotency WHERE key=?',goalKey);if(old){const value=parse(old.result_json);if(json(value.request)!==json(request))throw new Error('Idempotency key payload conflict');return value.result;}}
-    const agents=this.listAgents().filter(a=>a.enabled); if(!agents.length) throw new Error("Project has no enabled agents");
-    const leadAgent=agents.find(a=>a.id===lead||a.name===lead)||(!lead&&agents[0]);
+    const goalKey=idempotencyKey?json(['goal',idempotencyKey]):null,request=run?.request??{prompt,title,lead:lead??null,participants:participants??null,baseline:baseline??null};
+    if(goalKey){const old=this.row('SELECT result_json FROM idempotency WHERE key=?',goalKey);if(old){const value=parse(old.result_json);if(json(value.request)!==json(request))throw new Error('Idempotency key payload conflict');if(value.result)return value.result;}}
+    const agents=run?run.selected.map(a=>({...a,model:a.model||this.config.defaultModel})):this.listAgents().filter(a=>a.enabled); if(!agents.length) throw new Error("Project has no enabled agents");
+    const leadAgent=agents.find(a=>a.id===lead||(!run&&a.name===lead))||(!lead&&agents[0]);
     if(!leadAgent)throw new Error("Selected lead is not enabled");
     if(participants?.some(ref=>!agents.some(a=>a.id===ref||a.name===ref)))throw new Error("Unknown or disabled participant");
     const selected=Array.isArray(participants)?agents.filter(a=>participants.includes(a.id)||participants.includes(a.name)):agents;
     if(!selected.some(a=>a.id===leadAgent.id)) selected.unshift(leadAgent);
     for(const a of selected)setManager(a,leadAgent.id,selected);
-    const base=sourceBaseline(this.root,baseline);if(selected.filter(a=>a.permission!=='read-only').length>1&&base.dirty&&!base.accepted)throw new Error('Dirty Git root: select baseline HEAD explicitly; dirty/untracked files are excluded from isolated worktrees');const goalId=id(), ts=now(), limits={...this.config.limits};
+    const base=run?.baseline??sourceBaseline(this.root,baseline);if(selected.filter(a=>a.permission!=='read-only').length>1&&base.dirty&&!base.accepted)throw new Error('Dirty Git root: select baseline HEAD explicitly; dirty/untracked files are excluded from isolated worktrees');const goalId=id(), ts=now(), limits={...this.config.limits};
     this.db.exec("BEGIN IMMEDIATE"); try {
       this.db.prepare("INSERT INTO goals(id,title,prompt,status,lead_agent_id,config_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)").run(goalId,title,prompt,"queued",leadAgent.id,json({agents:selected,limits,baseline:base,budgetLocked}),ts,ts);
       const s=this.db.prepare("INSERT INTO participants(goal_id,agent_id,snapshot_json,status) VALUES(?,?,?,'idle')"); for(const a of selected)s.run(goalId,a.id,json(a));
       const result={id:goalId,title,prompt,status:"queued",lead:leadAgent.name,participants:selected.map(a=>a.name)};
-      if(idempotencyKey)this.db.prepare("INSERT INTO idempotency VALUES(?,?,?)").run(goalKey,json({result,request}),ts);
-      this.db.exec("COMMIT"); this.event("goal.created",result,goalId); return result;
+      if(idempotencyKey)this.db.prepare("INSERT OR REPLACE INTO idempotency VALUES(?,?,?)").run(goalKey,json({result,request}),ts);
+      this.event("goal.created",result,goalId); this.db.exec("COMMIT"); return result;
     } catch(e){this.db.exec("ROLLBACK");throw e;}
   }
   addParticipant(goalId,agentRef) { const a=this.findAgent(agentRef);if(!a.enabled)throw new Error('Agent is disabled');const g=this.assertMutableGoal(goalId),cfg=parse(g.config_json,{});const existing=cfg.agents.find(x=>x.id===a.id);if(existing)return existing;setManager(a,g.lead_agent_id,cfg.agents);this.db.exec('BEGIN IMMEDIATE');try{this.db.prepare("INSERT OR IGNORE INTO participants(goal_id,agent_id,snapshot_json,status) VALUES(?,?,?,'idle')").run(g.id,a.id,json(a));cfg.agents.push(a);this.db.prepare('UPDATE goals SET config_json=? WHERE id=?').run(json(cfg),g.id);this.db.exec('COMMIT');}catch(e){this.db.exec('ROLLBACK');throw e;}this.event('participant.added',{agent:a.name},g.id,a.id);return a; }

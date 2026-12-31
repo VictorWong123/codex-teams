@@ -13,7 +13,13 @@ import { ensureDir, id, json, now, parse } from './util.js';
 export class Orchestrator {
  constructor({registry,openProject,appServer=new AppServer()}){this.registry=registry;this.openProject=openProject;this.app=appServer;this.active=new Map();this.ready=false;this.ticking=false;this.lastTick=Date.now();this.diagnostics=new Map();this.lastProject=null;this.lastGoals=new Map();this.app.on('notification',m=>{try{this.onNotification(m);}catch{this.failThread(m.params?.threadId,'event processing failed');}});this.app.on('request',m=>{try{this.onRequest(m);}catch{this.app.respondError(m.id,'Approval could not be persisted');}});this.app.on('exit',()=>{this.ready=false;this.failActive('app-server disconnected');});}
  async start(){this.recover();this.timer=setInterval(()=>this.tick().catch(e=>this.diagnostics.set('scheduler',classifyError(e))),500);this.timer.unref();}
- async ensureApp(){if(this.ready)return;try{await this.app.start();this.ready=true;}catch(e){await this.app.stop();throw e;}}
+ async ensureApp(){
+  if(this.ready)return;
+  this.starting??=this.app.start().then(()=>{this.ready=true;}).catch(async error=>{
+   await this.app.stop();throw error;
+  }).finally(()=>{this.starting=null;});
+  return this.starting;
+ }
  async stop(){clearInterval(this.timer);await this.app.stop();}
  scopeToken(project,goal,agent){return createHmac('sha256',this.registry.authToken()).update(`${project}:${goal}:${agent}`).digest('hex');}
  verifyScope(scope){if(!scope?.goal||!scope.project||!scope.agent||typeof scope.token!=='string')return false;const expected=this.scopeToken(scope.project,scope.goal,scope.agent);return /^[a-f0-9]{64}$/.test(scope.token)&&timingSafeEqual(Buffer.from(expected),Buffer.from(scope.token));}
